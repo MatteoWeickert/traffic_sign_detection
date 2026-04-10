@@ -3,7 +3,10 @@
 An IoT proof-of-concept for real-time traffic sign detection on a bicycle-mounted **senseBox Eye** (ESP32-S3). The system recognises three sign classes relevant for e-bike assistance and displays them on an attached RGB LED matrix.
 
 # Dataset
-The data accessible under https://uni-muenster.sciebo.de/f/4133545293
+The data is accessible under https://uni-muenster.sciebo.de/f/4133545293
+
+# Library
+The model library can be found in the zip file `ei-riss-arduino-1.0.5.zip`.
 
 ## Detected Classes
 
