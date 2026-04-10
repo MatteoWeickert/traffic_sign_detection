@@ -205,10 +205,10 @@ def crop_if_needed(img, bboxes):
     """
     img_w, img_h = img.size
 
-    # Prüfen, ob nach dem Resize auf 96x96 eine BBox zu klein wäre
+    # Check if any bbox would be too small after resize to 96x96
     too_small = False
     for bb in bboxes:
-        # Annahme: Das finale Resize quetscht das Bild auf 96x96 (ohne Letterboxing)
+        # Assumes squish resize to 96x96 (no letterboxing)
         resized_w = bb["width"] * TARGET_RESIZE / img_w
         resized_h = bb["height"] * TARGET_RESIZE / img_h
         if resized_w < MIN_BBOX_PX_AFTER_RESIZE or resized_h < MIN_BBOX_PX_AFTER_RESIZE:
@@ -218,7 +218,7 @@ def crop_if_needed(img, bboxes):
     if not too_small:
         return img, bboxes
 
-    # Umschließendes Rechteck aller Bounding Boxes
+    # Enclosing rectangle of all bounding boxes
     x1 = min(bb["x"] for bb in bboxes)
     y1 = min(bb["y"] for bb in bboxes)
     x2 = max(bb["x"] + bb["width"] for bb in bboxes)
@@ -229,54 +229,53 @@ def crop_if_needed(img, bboxes):
     center_x = (x1 + x2) / 2
     center_y = (y1 + y2) / 2
 
-    # Maximaler Crop, damit das kleinste Schild noch groß genug bleibt
+    # Max crop size so the smallest sign still meets the minimum pixel threshold
     min_bb_w = min(bb["width"] for bb in bboxes)
     min_bb_h = min(bb["height"] for bb in bboxes)
     max_crop_w = min_bb_w * TARGET_RESIZE / MIN_BBOX_PX_AFTER_RESIZE
     max_crop_h = min_bb_h * TARGET_RESIZE / MIN_BBOX_PX_AFTER_RESIZE
 
-    # --- OPTIMIERUNG: Aspect Ratio & Padding Konflikt lösen ---
+    # --- OPTIMIZATION: resolve aspect ratio & padding conflict ---
     
-    # 1. Wir starten mit einer moderaten Padding-Wunschgröße (z.B. 1.5x statt 2.5x)
+    # 1. Start with moderate padding (1.5x sign area)
     ideal_w = signs_w * 1.5
     ideal_h = signs_h * 1.5
 
-    # 2. Wir cappen das Padding auf den Maximal-Crop, damit die kleinen Schilder nicht wieder zu klein werden
+    # 2. Cap padding at max crop to keep small signs detectable
     crop_w = min(ideal_w, max_crop_w)
     crop_h = min(ideal_h, max_crop_h)
 
-    # 3. ABSOLUTES MINIMUM: Die Schilder müssen komplett reinpassen (Priorität über Mindestgröße!)
-    # (Wenn signs_w > max_crop_w ist, haben wir ein "Unmögliches Szenario", 
-    #  wir retten hier zumindest alle Schilder ins Bild)
+    # 3. Absolute minimum: all signs must fit (takes priority over min-size constraint)
+    # (If signs_w > max_crop_w, we have an impossible scenario —
+    #  we still include all signs at the cost of them being smaller)
     crop_w = max(crop_w, signs_w)
     crop_h = max(crop_h, signs_h)
 
-    # 4. Aspekt-Ratio an Target anpassen (Da 96x96 Quadratisch ist, machen wir den Crop quadratisch)
-    # So verhindern wir heftige Verzerrungen beim finalen Resize
+    # 4. Make crop square (target is 96x96) to avoid heavy distortion on resize
     crop_size = max(crop_w, crop_h)
     
-    # Sicherstellen, dass das Quadrat nicht größer als das Originalbild wird
+    # Clamp square to original image dimensions
     crop_size = min(crop_size, img_w, img_h)
     crop_w = crop_h = crop_size
 
-    # Minimum an das Target anpassen
+    # Ensure minimum crop equals target resolution
     crop_w = max(crop_w, TARGET_RESIZE)
     crop_h = max(crop_h, TARGET_RESIZE)
 
-    # --- ENDE OPTIMIERUNG ---
+    # --- END OPTIMIZATION ---
 
-    # Crop zentrieren
+    # Center crop on sign area
     left = int(center_x - crop_w / 2)
     top = int(center_y - crop_h / 2)
 
-    # An den Bildrändern "anstoßen" (Clamping)
+    # Clamp to image edges
     left = max(0, min(left, img_w - int(crop_w)))
     top = max(0, min(top, img_h - int(crop_h)))
 
-    # Crop durchführen
+    # Apply crop
     img_cropped = img.crop((left, top, left + int(crop_w), top + int(crop_h)))
 
-    # Bounding Boxes anpassen
+    # Adjust bounding boxes to crop coordinates
     new_bboxes = []
     for bb in bboxes:
         nx1 = max(0, bb["x"] - left)
@@ -284,7 +283,7 @@ def crop_if_needed(img, bboxes):
         nx2 = min(crop_w, bb["x"] + bb["width"] - left)
         ny2 = min(crop_h, bb["y"] + bb["height"] - top)
         
-        # Nur behalten, wenn die BBox nach dem Crop noch existiert
+        # Only keep bbox if it still has area after crop
         if nx2 > nx1 and ny2 > ny1:
             new_bboxes.append({
                 "label": bb["label"],

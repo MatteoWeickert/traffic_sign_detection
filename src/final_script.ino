@@ -8,7 +8,7 @@
 #include <Adafruit_NeoMatrix.h>
 
 // ============================================================
-// Edge Impulse – Confidence-Schwellwert
+// Edge Impulse – minimum confidence threshold for detections
 // ============================================================
 #define CONFIDENCE_THRESHOLD 0.1f
 
@@ -41,7 +41,7 @@ Adafruit_NeoMatrix matrix = Adafruit_NeoMatrix(
 #define SIGN_HOLD_DURATION_MS     3000
 #define SIGN_ROTATION_INTERVAL_MS 1200
 
-// ── Serial Frame-Header (für optionales Downstream-Logging) ──────────────
+// ── Serial frame header (optional downstream logging) ────────────────────
 const uint8_t FRAME_HEADER[] = {0x46, 0x52, 0x41, 0x4D};
 
 // ── Bitmaps ───────────────────────────────────────────────────────────────
@@ -89,8 +89,8 @@ const uint16_t bitmap_idle[] = {
   0x0000, 0x0010, 0x0000, 0x0010, 0x0000, 0x0010, 0x0000, 0x0010, 0x0000, 0x0010, 0x0000, 0x0010,
 };
 
-// ── Sign-Registry ─────────────────────────────────────────────────────────
-// Reihenfolge: stop | give_way | pedestrian_crossing
+// ── Sign registry ─────────────────────────────────────────────────────────
+// Order: stop | give_way | pedestrian_crossing
 #define NUM_SIGNS 3
 
 const uint16_t* signBitmaps[NUM_SIGNS] = {
@@ -99,17 +99,17 @@ const uint16_t* signBitmaps[NUM_SIGNS] = {
   bitmap_sign_pedestrian_crossing,
 };
 
-// ── Detection-Flags (werden jeden Inference-Cycle neu gesetzt) ────────────
+// ── Detection flags (reset each inference cycle) ─────────────────────────
 bool detectedFlags[NUM_SIGNS] = {false, false, false};
 
-// Labels aus dem Edge-Impulse-Modell – müssen exakt den Klassen entsprechen
+// Must match Edge Impulse model class names exactly
 const char* signLabels[NUM_SIGNS] = {
   "stop",
   "give_way",
   "pedestrian_crossing",
 };
 
-// ── Hold-Timer & Rotation-State ───────────────────────────────────────────
+// ── Hold timers & rotation state ──────────────────────────────────────────
 unsigned long lastDetectedAt[NUM_SIGNS]  = {0, 0, 0};
 int           currentRotationSlot        = 0;
 unsigned long lastRotationSwitchAt       = 0;
@@ -122,7 +122,7 @@ void setup() {
   delay(3000);
   Serial.println("\n\n--- ESP32-CAM + Edge Impulse + LED Matrix ---");
 
-  // OLED
+  // Init OLED display via I2C
   Wire.begin(PIN_QWIIC_SDA, PIN_QWIIC_SCL);
   display.begin(SSD1306_SWITCHCAPVCC, 0x3D);
   display.setRotation(2);
@@ -130,25 +130,25 @@ void setup() {
   display.setTextSize(1);
   display.setTextColor(WHITE);
   display.setCursor(0, 0);
-  display.println("Initialisiere...");
+  display.println("Initializing...");
   display.display();
 
-  // LED-Matrix
+  // Init LED matrix
   matrix.begin();
   matrix.setBrightness(MATRIX_BRIGHTNESS);
   matrix.setTextWrap(false);
   matrix.clear();
   matrix.show();
 
-  // PSRAM prüfen
+  // Check PSRAM (required for camera framebuffer)
   if (!psramFound()) {
-    Serial.println("[FEHLER] Kein PSRAM!");
-    display.println("Kein PSRAM!");
+    Serial.println("[ERROR] No PSRAM!");
+    display.println("No PSRAM!");
     display.display();
     while (true) delay(1000);
   }
 
-  // Kamera konfigurieren
+  // Configure camera (96x96 RGB565, PSRAM framebuffer)
   camera_config_t config;
   config.ledc_channel  = LEDC_CHANNEL_0;
   config.ledc_timer    = LEDC_TIMER_0;
@@ -177,20 +177,22 @@ void setup() {
   config.grab_mode     = CAMERA_GRAB_WHEN_EMPTY;
 
   if (esp_camera_init(&config) != ESP_OK) {
-    Serial.println("[FEHLER] Kamera-Init fehlgeschlagen!");
-    display.println("Kamerafehler!");
+    Serial.println("[ERROR] Camera init failed!");
+    display.println("Camera error!");
     display.display();
     return;
   }
 
-  display.println("Bereit.");
+  display.println("Ready.");
   display.display();
-  Serial.println("Setup abgeschlossen.");
+  Serial.println("Setup complete.");
 }
 
 // ============================================================
-// Hilfsfunktionen – Kamera & Inferenz
+// Helper functions – Camera & Inference
 // ============================================================
+
+// Callback for Edge Impulse signal: copies pixel data from buffer
 static int get_signal_data(size_t offset, size_t length, float *out_ptr) {
   for (size_t i = 0; i < length; i++) {
     out_ptr[i] = ei_image_buffer[offset + i];
@@ -198,6 +200,7 @@ static int get_signal_data(size_t offset, size_t length, float *out_ptr) {
   return EIDSP_OK;
 }
 
+// Convert camera RGB565 frame to normalized float array for EI model (with 90° rotation fix)
 void feedImageToModel(camera_fb_t* fb) {
   uint16_t *buf = (uint16_t *)fb->buf;
   const int W = 96, H = 96;
@@ -224,8 +227,10 @@ void feedImageToModel(camera_fb_t* fb) {
 }
 
 // ============================================================
-// Hilfsfunktionen – OLED
+// Helper functions – OLED display
 // ============================================================
+
+// Draw downscaled camera preview (96x96 → 64x64) on OLED left side
 void drawImage(camera_fb_t* fb) {
   const int srcW = 96, srcH = 96, tgtW = 64, tgtH = 64;
   for (int y = 0; y < tgtH; y++) {
@@ -241,6 +246,7 @@ void drawImage(camera_fb_t* fb) {
   }
 }
 
+// Overlay bounding boxes on the OLED camera preview
 void drawBoundingBoxes(ei_impulse_result_t& result) {
   for (size_t ix = 0; ix < result.bounding_boxes_count; ix++) {
     auto bb = result.bounding_boxes[ix];
@@ -257,6 +263,7 @@ void drawBoundingBoxes(ei_impulse_result_t& result) {
   }
 }
 
+// Show detection labels + confidence bars on the OLED right side
 void drawDetectionList(ei_impulse_result_t& result) {
   display.setTextSize(1);
   display.setTextColor(WHITE, BLACK);
@@ -278,16 +285,16 @@ void drawDetectionList(ei_impulse_result_t& result) {
   }
 
   if (shown == 0) {
-    display.setCursor(66, 24); display.print("Nichts");
-    display.setCursor(66, 34); display.print("erkannt");
+    display.setCursor(66, 24); display.print("No");
+    display.setCursor(66, 34); display.print("detection");
   }
 }
 
 // ============================================================
-// Detection-Flags aus Inferenz-Ergebnis setzen
+// Map inference bounding boxes to per-sign detection flags
 // ============================================================
 void updateDetectionFlags(ei_impulse_result_t& result) {
-  // Erst alles zurücksetzen
+  // Reset all flags
   for (int i = 0; i < NUM_SIGNS; i++) detectedFlags[i] = false;
 
   for (size_t ix = 0; ix < result.bounding_boxes_count; ix++) {
@@ -304,17 +311,17 @@ void updateDetectionFlags(ei_impulse_result_t& result) {
 }
 
 // ============================================================
-// LED-Matrix-Logik
+// LED matrix rotation: show active signs, cycle if multiple
 // ============================================================
 void updateMatrix() {
   unsigned long now = millis();
 
-  // Hold-Timer aktualisieren
+  // Refresh hold timers for detected signs
   for (int i = 0; i < NUM_SIGNS; i++) {
     if (detectedFlags[i]) lastDetectedAt[i] = now;
   }
 
-  // Aktive Schilder ermitteln
+  // Build list of currently active signs (detected within hold window)
   int activeSigns[NUM_SIGNS];
   int activeSignCount = 0;
 
@@ -326,14 +333,14 @@ void updateMatrix() {
     }
   }
 
-  // Kein aktives Schild → Idle-Bild
+  // No active sign → show idle pattern
   if (activeSignCount == 0) {
     matrix.drawRGBBitmap(0, 0, bitmap_idle, MATRIX_WIDTH, MATRIX_HEIGHT);
     matrix.show();
     return;
   }
 
-  // Rotation weiterschalte
+  // Advance rotation slot if interval elapsed
   if (activeSignCount > 1) {
     if ((now - lastRotationSwitchAt) >= SIGN_ROTATION_INTERVAL_MS) {
       currentRotationSlot  = (currentRotationSlot + 1) % activeSignCount;
@@ -344,7 +351,7 @@ void updateMatrix() {
     lastRotationSwitchAt = now;
   }
 
-  // Aktuelles Schild anzeigen
+  // Display current sign bitmap
   int idx = activeSigns[currentRotationSlot];
   matrix.drawRGBBitmap(0, 0, signBitmaps[idx], MATRIX_WIDTH, MATRIX_HEIGHT);
   matrix.show();
@@ -356,14 +363,14 @@ void updateMatrix() {
 void loop() {
   camera_fb_t *fb = esp_camera_fb_get();
   if (!fb) {
-    Serial.println("[FEHLER] Kein Kamerabild");
+    Serial.println("[ERROR] No camera frame");
     return;
   }
 
-  // Bild in Edge-Impulse-Buffer laden
+  // Feed camera frame into EI input buffer
   feedImageToModel(fb);
 
-  // Inferenz vorbereiten und starten
+  // Prepare signal and run inference
   signal_t signal;
   signal.total_length = EI_CLASSIFIER_INPUT_WIDTH * EI_CLASSIFIER_INPUT_HEIGHT * 3;
   signal.get_data     = &get_signal_data;
@@ -372,10 +379,10 @@ void loop() {
   EI_IMPULSE_ERROR err = run_classifier(&signal, &result, false);
 
   if (err == EI_IMPULSE_OK) {
-    // Detection-Flags setzen (→ steuert LED-Matrix)
+    // Update detection flags (drives LED matrix)
     updateDetectionFlags(result);
 
-    // Ergebnis auf Serial ausgeben
+    // Print detections to serial
     for (size_t ix = 0; ix < result.bounding_boxes_count; ix++) {
       auto bb = result.bounding_boxes[ix];
       if (bb.value < CONFIDENCE_THRESHOLD) continue;
@@ -383,19 +390,20 @@ void loop() {
         bb.label, bb.value, bb.x, bb.y, bb.width, bb.height);
     }
   } else {
-    Serial.printf("[FEHLER] Inferenz fehlgeschlagen: %d\n", err);
+    Serial.printf("[ERROR] Inference failed: %d\n", err);
   }
 
-  // OLED aktualisieren
+  // Update OLED: camera preview + bounding boxes + detection list
   display.clearDisplay();
   drawImage(fb);
   drawBoundingBoxes(result);
   drawDetectionList(result);
   display.display();
 
-  // LED-Matrix aktualisieren
+  // Update LED matrix sign display
   updateMatrix();
 
+  // Send frame marker and release camera buffer
   Serial.write(FRAME_HEADER, 4);
   esp_camera_fb_return(fb);
 }
