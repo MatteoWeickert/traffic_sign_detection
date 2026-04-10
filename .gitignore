@@ -1,0 +1,9 @@
+# Object file
+*.o
+*.jpg
+*.jp2
+# Ada Library Information
+*.ali
+*.ppm
+src/model_arduino
+.directory
